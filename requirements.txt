@@ -1,0 +1,29 @@
+# PatchCore V2 依赖
+# 使用 conda 创建环境后 pip install -r requirements.txt
+
+# 核心
+torch>=2.0.0
+torchvision>=0.15.0
+numpy>=1.21.0
+scikit-learn>=1.0.0
+scipy>=1.7.0
+
+# 数据下载
+wget>=3.2
+
+# 进度条
+tqdm>=4.60.0
+
+# 评估
+scikit-learn>=1.0.0
+
+# 图像处理
+Pillow>=9.0.0
+
+# ─── 可选加速 ───
+# FAISS GPU（推荐，大幅加速最近邻搜索）
+# conda install -c pytorch faiss-gpu
+# 或 pip install faiss-gpu
+
+# ─── CLIP backbone（可选，仅 CLIP 模式需要） ───
+# pip install git+https://github.com/openai/CLIP.git
