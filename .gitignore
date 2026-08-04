@@ -1,4 +1,8 @@
 .vscode
 .DS_Store
 .idea
-.__pycache__
+__pycache__/
+*.pyc
+
+# onnx_features 生成产物（可由脚本重新生成，不进仓库）
+onnx_features/heatmaps/
