@@ -4,7 +4,7 @@
 # 核心
 torch>=2.0.0
 torchvision>=0.15.0
-numpy>=1.21.0
+numpy==1.26.4
 scikit-learn>=1.0.0
 scipy>=1.7.0
 
@@ -14,11 +14,11 @@ wget>=3.2
 # 进度条
 tqdm>=4.60.0
 
-# 评估
-scikit-learn>=1.0.0
-
 # 图像处理
 Pillow>=9.0.0
+
+# OpenCV（兼容 numpy 1.26.4）
+opencv-python==4.10.0.84
 
 # ─── 可选加速 ───
 # FAISS GPU（推荐，大幅加速最近邻搜索）

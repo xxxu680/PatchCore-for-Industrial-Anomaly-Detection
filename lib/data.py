@@ -12,8 +12,28 @@ from torchvision import transforms
 from torch.utils.data import DataLoader
 
 
+# ─── 第5课：MVTec AD 数据集 ───
+#
+# MVTec AD: 工业异常检测的标准基准数据集
+# 15 个类别：10 个物体（bottle, cable, capsule, hazelnut, metal_nut, 
+#             pill, screw, toothbrush, transistor, zipper）
+#            + 5 个纹理（carpet, grid, leather, tile, wood）
+#
+# 目录结构：
+#   datasets/bottle/
+#     train/good/          ← 训练：只有良品图
+#     test/good/           ← 测试：良品图
+#     test/broken_large/   ← 测试：缺陷图（多种缺陷类型）
+#     test/broken_small/
+#     ground_truth/broken_large/  ← 缺陷的 mask（像素级标注）
+#       000_mask.png
+#
+# 每类训练图：几十~几百张良品
+# 每类测试图：几十张良品 + 几十~上百张缺陷
+# 图片分辨率：700×700 ~ 1024×1024
+
 # Parameters
-DATASETS_PATH = Path("./datasets")
+DATASETS_PATH = Path("E:/dataset/mvtec/mvtec/mvtec_anomaly_detection")
 DEFAULT_SIZE = 224
 DEFAULT_RESIZE = 256
 
@@ -62,6 +82,22 @@ def mvtec_classes():
 
 
 class MVTecDataset:
+    """
+    MVTec 数据集顶层封装。
+    
+    职责：
+      1. 检查本地 datasets/<cls>/ 是否存在，不存在则自动下载
+      2. 创建训练集和测试集的 Dataset 对象
+      3. 提供 get_dataloaders() 返回 DataLoader
+    
+    用法：
+      train_dl, test_dl = MVTecDataset('bottle', size=224, vanilla=True).get_dataloaders()
+    
+    参数：
+      cls: MVTec 类别名（'bottle', 'cable', ...）
+      size: 图片裁剪后的尺寸（默认 224）
+      vanilla: True=ImageNet归一化, False=CLIP归一化
+    """
     def __init__(
             self, 
             cls: str, 
@@ -131,6 +167,25 @@ def _convert_image_to_rgb(image):
 
 
 class MVTecTrainDataset(ImageFolder):
+    """
+    训练集：只从 train/good/ 加载良品图。
+    
+    预处理流程（Vanilla模式为例）：
+      输入图片（原图 ~700×700~1024×1024）
+        → Resize(256)              缩放到 256×256（保持宽高比）
+        → CenterCrop(224)          中心裁剪到 224×224
+        → ToTensor()               [0,255] uint8 → [0,1] float, [H,W,C]→[C,H,W]
+        → Normalize(ImageNet)      (x - mean)/std, 使数据分布≈N(0,1)
+    
+    CLIP 模式差异：
+      - Resize 用 BICUBIC 插值（CLIP 训练时的规范）
+      - 多一步 _convert_image_to_rgb（处理 RGBA/RGB 兼容）
+      - 用 CLIP 的 mean/std: (0.481, 0.457, 0.408) / (0.268, 0.261, 0.275)
+    
+    为什么用 ImageNet 的归一化参数？
+      WideResNet50 是在 ImageNet 上预训练的，它的"预期输入"就是
+      ImageNet 的 mean/std。不用它的话，预训练特征的质量会下降。
+    """
     def __init__(
             self, 
             cls: str, 
@@ -164,6 +219,29 @@ class MVTecTrainDataset(ImageFolder):
 
 
 class MVTecTestDataset(ImageFolder):
+    """
+    测试集：从 test/ 加载良品 + 缺陷图。
+    
+    和训练集的主要区别：
+      1. 子文件夹不只是 good/，还有 broken_large/、scratch/ 等
+      2. __getitem__ 返回 (sample, mask, label) 三元组
+      3. 如果是 good/ 子文件夹 → mask 是全 0（没有缺陷区域）
+      4. 如果是缺陷子文件夹 → 从 ground_truth/ 加载对应的 mask
+    
+    Mask（ground truth）加载逻辑：
+      缺陷图路径：    datasets/bottle/test/broken_large/000.png
+      对应 mask 路径：datasets/bottle/ground_truth/broken_large/000_mask.png
+      替换规则：
+        path.replace("test", "ground_truth")        → 换文件夹
+        path.replace(".png", "_mask.png")            → 改文件名
+      
+      Mask 值：0=正常像素, 1=缺陷区域
+    
+    返回值：
+      sample: [3, 224, 224]   归一化后的图片
+      mask: [1, 224, 224]     缺陷分割图（0/1 二值）
+      label: 标量             0=良品, 1=缺陷
+    """
     def __init__(
             self, 
             cls: str, 
@@ -216,20 +294,24 @@ class MVTecTestDataset(ImageFolder):
         path, _ = self.samples[index]
         sample = self.loader(path)
 
-        if "good" in path:                                      # Nominal image
-            mask = Image.new('L', (self.size, self.size))       # L -> 8-bit pixels black and white
+        if "good" in path:                                      # 良品图
+            mask = Image.new('L', (self.size, self.size))       # 空 mask（全0）
             sample_class = 0
-        else:                                                   # Anomaly image
-            mask_path = path.replace("test", "ground_truth")    # Change folder and goes into mask folder
-            mask_path = mask_path.replace(".png", "_mask.png")  # Change extension required
-            mask = self.loader(mask_path)                       # Load the mask
+        else:                                                   # 缺陷图
+            mask_path = path.replace("test", "ground_truth")    # 从 test/ → ground_truth/
+            mask_path = mask_path.replace(".png", "_mask.png")  # 000.png → 000_mask.png
+            mask = self.loader(mask_path)                       # 加载 mask 图片
             sample_class = 1
 
-        # Trasnformations 
+        # 对图片和 mask 分别做 transform
         if self.transform is not None:
             sample = self.transform(sample)  
-
         if self.target_transform is not None:
             mask = self.target_transform(mask)
-
+        '''
+        sample: [3, 224, 224]  归一化图片
+        mask[:1]: [1, 224, 224]  取第1通道（mask是灰度图，只有1个通道）
+        sample_class: 标量  0=良品, 1=缺陷
+        '''
         return sample, mask[:1], sample_class
+
